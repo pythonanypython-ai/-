@@ -90,6 +90,8 @@ dependencies {
     kapt(libs.androidx.hilt.compiler)
     implementation(libs.retrofit); implementation(libs.retrofit.serialization); implementation(libs.okhttp); implementation(libs.okhttp.logging); implementation(libs.serialization.json)
     implementation(libs.coil.compose); implementation(libs.coil.network); implementation(libs.coroutines)
+    /* Telegram-origin animated emoji are Lottie JSON assets rendered natively in Compose. */
+    implementation("com.airbnb.android:lottie-compose:6.7.1")
     /* AnimatedVectorDrawable XML (res/drawable/avd_*.xml) played from Compose. Version comes from the BOM. */
     implementation("androidx.compose.animation:animation-graphics")
     if (fcmConfigured) {
