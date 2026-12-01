@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -42,6 +43,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -73,6 +78,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -119,6 +127,8 @@ import ir.pinbom.app.ui.components.ActionToastHost
 import ir.pinbom.app.ui.components.Avatar
 import ir.pinbom.app.ui.components.CHAT_BODY_LIMIT
 import ir.pinbom.app.ui.components.ChatEmojiPalette
+import ir.pinbom.app.ui.components.TelegramAnimatedEmoji
+import ir.pinbom.app.ui.components.isSingleTelegramAnimatedEmoji
 import ir.pinbom.app.ui.components.ChatEnterAction
 import ir.pinbom.app.ui.components.EmptyState
 import ir.pinbom.app.ui.components.IconCircleButton
@@ -250,7 +260,7 @@ fun ChatInboxScreen(
                     containerColor = PinBomTheme.colors.surfaceGrey,
                 )
                 Spacer(Modifier.width(Dimens.sm))
-                Column(Modifier.weight(1f)) {
+                Column(Modifier.weight(1f).widthIn(min = 0.dp).clip(RoundedCornerShape(4.dp))) {
                     Text(
                         text = stringResource(R.string.chat_messages),
                         style = PinBomText.titleLarge,
@@ -759,8 +769,9 @@ fun ChatConversationScreen(
     }
 
     Scaffold(
+        modifier = Modifier.fillMaxSize().imePadding(),
         containerColor = colors.background,
-        contentWindowInsets = WindowInsets.navigationBars,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Column(Modifier.fillMaxWidth().background(colors.background)) {
                 Box(Modifier.fillMaxWidth()) {
@@ -813,7 +824,7 @@ fun ChatConversationScreen(
                         } else {
                             Avatar(peerTitle, url = peer?.avatar_url, baseUrl = session.baseUrl, size = 34.dp)
                             Spacer(Modifier.width(Dimens.sm))
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f).widthIn(min = 0.dp).clip(RoundedCornerShape(4.dp))) {
                                 Text(
                                     text = peerTitle,
                                     style = PinBomText.title,
@@ -903,7 +914,7 @@ fun ChatConversationScreen(
                 },
                 onStopRecording = { sendRecording() },
                 onCancelRecording = { cancelRecording() },
-                modifier = Modifier.imePadding(),
+                modifier = Modifier,
             )
         },
     ) { padding ->
@@ -1243,6 +1254,21 @@ private fun MessageBubble(
         bottomEnd = if (mine) 4.dp else 14.dp,
     )
 
+    /* Telegram's default animated emoji behavior is for a message containing
+     * exactly one supported emoji. Keep quotes, media, forwarded pins and
+     * reactions in normal bubbles; a bare emoji gets the large transparent
+     * presentation. The body stays Unicode on the wire, so older clients keep
+     * seeing a normal emoji. */
+    val singleAnimatedEmoji = remember(message.body) {
+        isSingleTelegramAnimatedEmoji(message.body)
+    }
+    val bareAnimatedEmoji = singleAnimatedEmoji &&
+        message.reply_preview == null &&
+        message.forwarded_pin == null &&
+        !message.forwarded_pin_removed &&
+        message.media.isEmpty() &&
+        message.reactions.isEmpty()
+
     /* The bubble never gets wider than ~84% of the row, so long text wraps
      * inside the frame on narrow phones instead of running off the screen. */
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
@@ -1260,7 +1286,7 @@ private fun MessageBubble(
         }
         Column(
             Modifier
-                .widthIn(min = 48.dp, max = bubbleMax)
+                .widthIn(min = if (bareAnimatedEmoji) 0.dp else 48.dp, max = bubbleMax)
                 .graphicsLayer { translationX = swipeOffset }
                 /* Long press opens the actions; a horizontal drag quotes the
                  * message. The drag detector consumes its moves, so a swipe
@@ -1279,18 +1305,57 @@ private fun MessageBubble(
                         onDragCancel = { swipeOffset = 0f },
                     )
                 }
-                .clip(shape)
-                .background(bubbleColor)
-                .padding(horizontal = 10.dp, vertical = 6.dp),
+                .then(
+                    if (bareAnimatedEmoji) Modifier
+                    else Modifier
+                        .shadow(5.dp, shape, clip = false)
+                        .clip(shape)
+                        .background(
+                            Brush.linearGradient(
+                                if (mine) listOf(
+                                    lerp(bubbleColor, Color.White, if (colors.isDark) 0.075f else 0.30f),
+                                    bubbleColor,
+                                    lerp(bubbleColor, colors.primary, if (colors.isDark) 0.12f else 0.055f),
+                                ) else listOf(
+                                    lerp(bubbleColor, Color.White, if (colors.isDark) 0.045f else 0.22f),
+                                    bubbleColor,
+                                    lerp(bubbleColor, colors.primary, 0.025f),
+                                ),
+                            ),
+                        )
+                        .border(
+                            0.8.dp,
+                            colors.textPrimary.copy(alpha = if (colors.isDark) 0.075f else 0.055f),
+                            shape,
+                        )
+                        .padding(horizontal = 11.dp, vertical = 8.dp),
+                ),
         ) {
             message.forwarded_pin?.let { pin ->
                 Column(
                     Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(colors.surface)
-                        .pinbomClick(pressedScale = 0.98f, role = Role.Button, onClick = { onPinClick(pin.id) })
-                        .padding(6.dp),
+                        .widthIn(max = 304.dp)
+                        .shadow(8.dp, RoundedCornerShape(18.dp), clip = false)
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    colors.surface.copy(alpha = 1f),
+                                    colors.surfaceGrey.copy(alpha = if (colors.isDark) 0.78f else 0.62f),
+                                    colors.surface.copy(alpha = 0.98f),
+                                ),
+                            ),
+                        )
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(colors.primary.copy(alpha = 0.22f), colors.textPrimary.copy(alpha = 0.08f), colors.primary.copy(alpha = 0.10f)),
+                            ),
+                            RoundedCornerShape(18.dp),
+                        )
+                        .pinbomClick(pressedScale = 0.985f, role = Role.Button, onClick = { onPinClick(pin.id) })
+                        .padding(9.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -1310,23 +1375,24 @@ private fun MessageBubble(
                         )
                     }
                     if (pin.image_url.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(9.dp))
                         PinImage(
                             url = imageUrl(baseUrl, pin.image_url),
                             seed = pin.id,
                             contentDescription = pin.title,
-                            modifier = Modifier.fillMaxWidth().height(120.dp),
-                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier.fillMaxWidth().aspectRatio(1.48f),
+                            shape = RoundedCornerShape(13.dp),
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(8.dp))
                     Text(
                         text = pin.title,
-                        style = PinBomText.pinTitle,
+                        style = PinBomText.pinTitle.copy(fontSize = 14.sp),
                         color = colors.textPrimary,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = "@${pin.author_username}",
                         style = PinBomText.micro,
@@ -1388,12 +1454,20 @@ private fun MessageBubble(
                 }
             }
             if (message.body.isNotBlank()) {
-                Text(
-                    text = message.body,
-                    style = PinBomText.bodySmall,
-                    color = textColor,
-                    textAlign = TextAlign.Start,
-                )
+                if (singleAnimatedEmoji) {
+                    TelegramAnimatedEmoji(
+                        emoji = message.body.trim(),
+                        modifier = if (bareAnimatedEmoji) Modifier.align(Alignment.CenterHorizontally) else Modifier,
+                        size = if (bareAnimatedEmoji) 76.dp else 56.dp,
+                    )
+                } else {
+                    Text(
+                        text = message.body,
+                        style = PinBomText.bodySmall,
+                        color = textColor,
+                        textAlign = TextAlign.Start,
+                    )
+                }
             }
             if (message.reactions.isNotEmpty()) {
                 Row(
@@ -1593,9 +1667,23 @@ private fun ChatComposer(
     val reduce = reduceMotion()
     val composing = draft.isNotBlank() || reply != null
 
-    Surface(color = colors.background, modifier = modifier.fillMaxWidth()) {
+    Surface(
+        color = colors.background.copy(alpha = 0.96f),
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(16.dp, RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp), clip = false)
+            .clip(RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        colors.surface.copy(alpha = if (colors.isDark) 0.98f else 0.94f),
+                        colors.background.copy(alpha = 0.99f),
+                    ),
+                ),
+            ),
+    ) {
         Column(Modifier.fillMaxWidth()) {
-            HorizontalDivider(color = colors.divider)
+            HorizontalDivider(color = colors.textPrimary.copy(alpha = if (colors.isDark) 0.10f else 0.07f))
 
             AnimatedVisibility(visible = reply != null, enter = fadeIn(tween(120)), exit = fadeOut(tween(90))) {
                 reply?.let { target ->
@@ -1707,9 +1795,27 @@ private fun ChatComposer(
                     Modifier
                         .weight(1f)
                         .clip(PinBomShape.pill)
-                        .background(colors.surface)
-                        .border(1.dp, colors.divider, PinBomShape.pill)
-                        .heightIn(min = 40.dp, max = 140.dp)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    colors.surface.copy(alpha = 1f),
+                                    colors.surfaceGrey.copy(alpha = if (colors.isDark) 0.72f else 0.44f),
+                                    colors.surface.copy(alpha = 0.96f),
+                                ),
+                            ),
+                        )
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(
+                                listOf(
+                                    colors.textPrimary.copy(alpha = if (colors.isDark) 0.22f else 0.13f),
+                                    colors.divider.copy(alpha = 0.72f),
+                                    colors.primary.copy(alpha = 0.20f),
+                                ),
+                            ),
+                            PinBomShape.pill,
+                        )
+                        .heightIn(min = 44.dp, max = 144.dp)
                         .padding(horizontal = 2.dp),
                     verticalAlignment = Alignment.Bottom,
                 ) {
@@ -1920,81 +2026,158 @@ private fun ComposerIconButton(
 @Composable
 private fun EmojiPanel(onEmoji: (String) -> Unit, onClose: () -> Unit) {
     val colors = PinBomTheme.colors
-    var category by remember { mutableStateOf(ChatEmojiPalette.categories.first().id) }
-    val active = ChatEmojiPalette.categories.firstOrNull { it.id == category } ?: ChatEmojiPalette.categories.first()
+    val context = LocalContext.current
+    val preferences = remember(context) {
+        context.getSharedPreferences("pinbom_chat_emoji", android.content.Context.MODE_PRIVATE)
+    }
+    var recentEmojis by remember {
+        mutableStateOf(
+            preferences.getString("recent", "")
+                .orEmpty()
+                .split('\u001F')
+                .filter(String::isNotBlank)
+                .distinct()
+                .take(32),
+        )
+    }
+    var category by remember { mutableStateOf("smileys") }
+    val scope = rememberCoroutineScope()
+    val gridState = rememberLazyGridState()
+    val tabScrollState = rememberScrollState()
+
     val labels = mapOf(
+        "recent" to stringResource(R.string.chat_emoji_cat_recent),
         "smileys" to stringResource(R.string.chat_emoji_cat_smileys),
         "gestures" to stringResource(R.string.chat_emoji_cat_gestures),
         "hearts" to stringResource(R.string.chat_emoji_cat_hearts),
+        "animals" to stringResource(R.string.chat_emoji_cat_animals),
+        "food" to stringResource(R.string.chat_emoji_cat_food),
+        "activities" to stringResource(R.string.chat_emoji_cat_activities),
+        "travel" to stringResource(R.string.chat_emoji_cat_travel),
         "objects" to stringResource(R.string.chat_emoji_cat_objects),
+        "symbols" to stringResource(R.string.chat_emoji_cat_symbols),
+        "flags" to stringResource(R.string.chat_emoji_cat_flags),
     )
+
+    val tabs = buildList {
+        if (recentEmojis.isNotEmpty()) add("recent")
+        addAll(ChatEmojiPalette.categories.map { it.id })
+    }
+    val activeEmojis = if (category == "recent") {
+        recentEmojis
+    } else {
+        ChatEmojiPalette.categories.firstOrNull { it.id == category }?.emojis
+            ?: ChatEmojiPalette.categories.first().emojis
+    }
 
     Column(
         Modifier
             .fillMaxWidth()
             .background(colors.surface)
-            .padding(top = Dimens.xs, bottom = Dimens.xs),
+            .height(266.dp),
     ) {
+        HorizontalDivider(color = colors.divider)
+
         Row(
             Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = Dimens.sm),
+                .height(43.dp)
+                .padding(start = Dimens.sm, end = Dimens.xs),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(Dimens.xxs),
         ) {
-            ChatEmojiPalette.categories.forEach { item ->
-                val selected = item.id == active.id
-                Text(
-                    text = labels[item.id].orEmpty(),
-                    style = PinBomText.caption,
-                    color = if (selected) colors.primary else colors.textSecondary,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                    modifier = Modifier
-                        .clip(PinBomShape.pill)
-                        .background(if (selected) colors.primary.copy(alpha = 0.10f) else androidx.compose.ui.graphics.Color.Transparent)
-                        .pinbomClick(pressedScale = 0.95f, role = Role.Button, onClick = { category = item.id })
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                )
+            Row(
+                Modifier
+                    .weight(1f)
+                    .horizontalScroll(tabScrollState),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                tabs.forEach { tabId ->
+                    val selected = tabId == category
+                    Text(
+                        text = labels[tabId].orEmpty(),
+                        style = PinBomText.caption,
+                        color = if (selected) colors.primary else colors.textSecondary,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .clip(PinBomShape.pill)
+                            .background(
+                                if (selected) colors.primary.copy(alpha = 0.13f)
+                                else androidx.compose.ui.graphics.Color.Transparent,
+                            )
+                            .pinbomClick(
+                                pressedScale = 0.97f,
+                                role = Role.Tab,
+                                onClick = {
+                                    category = tabId
+                                    scope.launch { gridState.scrollToItem(0) }
+                                },
+                            )
+                            .padding(horizontal = 11.dp, vertical = 7.dp),
+                    )
+                }
             }
-            Spacer(Modifier.width(Dimens.xs))
+
+            Spacer(Modifier.width(Dimens.xxs))
             Box(
                 Modifier
-                    .size(28.dp)
+                    .size(34.dp)
                     .clip(CircleShape)
-                    .pinbomClick(pressedScale = 0.9f, role = Role.Button, onClick = { onClose() }),
+                    .pinbomClick(
+                        pressedScale = 0.9f,
+                        role = Role.Button,
+                        onClick = onClose,
+                    ),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = PinBomIcons.Keyboard,
                     contentDescription = stringResource(R.string.chat_emoji_close),
                     tint = colors.textSecondary,
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         }
-        Spacer(Modifier.height(Dimens.xxs))
-        Column(
-            Modifier
+
+        HorizontalDivider(color = colors.divider.copy(alpha = 0.7f))
+
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(8),
+            state = gridState,
+            modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 224.dp)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = Dimens.sm, vertical = Dimens.xxs),
+                .weight(1f),
+            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(0.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            active.emojis.chunked(8).forEach { rowEmojis ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    rowEmojis.forEach { emoji ->
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .pinbomClick(pressedScale = 0.85f, role = Role.Button, onClick = { onEmoji(emoji) }),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(emoji, fontSize = 22.sp)
-                        }
-                    }
-                    repeat(8 - rowEmojis.size) { Spacer(Modifier.weight(1f)) }
+            gridItems(activeEmojis.size) { index ->
+                val emoji = activeEmojis[index]
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(43.dp)
+                        .clip(CircleShape)
+                        .pinbomClick(
+                            pressedScale = 0.84f,
+                            role = Role.Button,
+                            onClick = {
+                                recentEmojis = (listOf(emoji) + recentEmojis.filterNot { it == emoji })
+                                    .take(32)
+                                preferences.edit()
+                                    .putString("recent", recentEmojis.joinToString("\u001F"))
+                                    .apply()
+                                onEmoji(emoji)
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = emoji,
+                        fontSize = 23.sp,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
         }
